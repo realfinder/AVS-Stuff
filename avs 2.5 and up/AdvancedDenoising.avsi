@@ -1,4 +1,4 @@
-# Advanced Denoising v1.916
+# Advanced Denoising v1.917
 # Collections of Functions
 
 ### Functions list:-
@@ -16,6 +16,7 @@
 # sypixsub
 # LUTComb
 # sGConvolution
+# AnimeMask3
 
 ####################################################
 
@@ -600,4 +601,33 @@ sispngc ? uv : YToUV (chroma ? uv.SelectEven() : u, chroma ? uv.SelectOdd() : v,
 
 """)
 
+}
+
+
+# AnimeMask3 1.0
+# based on AnimeMask2
+Function AnimeMask3(clip c, float "hr", float "vr", string "_expr", int "mode")
+{
+    Assert(IsYUV(c) && IsPlanar(c), "AnimeMask3: clip must be in YUV planar format.")
+
+    hr = Default(hr, 1.2)
+    vr = Default(vr, hr)
+    mode = Default(mode, -1)
+
+    Assert(hr > 0.0 && vr > 0.0, "AnimeMask3: r must be positive value.")
+    Assert(mode == -1 || mode == 1, "AnimeMask3: mode must be either -1 or 1.")
+
+    input = sh_ConvertToY(c)
+
+    w = Width(input)
+    h = Height(input)
+
+    BicubicResize(input, Round(w / hr), Round(h / vr), 1.0 / 3.0, 1.0 / 3.0)
+    smooth = BicubicResize(w, h, 1, 0)
+    smoother = BicubicResize(w, h, 1.5, -0.25)
+
+    calc_expr = (Defined(_expr)) ? (mode == 1) ? ("x y - " + _expr) : ("y x - " + _expr) :
+    \ (mode == 1) ? ("x y -") : ("y x -")
+
+    return mt_lutxy(smooth, smoother, calc_expr, use_expr=1)
 }
