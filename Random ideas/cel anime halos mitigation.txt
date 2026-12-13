@@ -1,1 +1,4 @@
-DeHalo_alpha_2BD(customfix="clp.BilinearResize(Round(Width(clp)*1.5), Round(Height(clp)*1.5)).invert.mt_expand(mode=mt_circle).invert.BilinearResize(Width(clp),Height(clp))",ss=1,darkstr=0.01,search_rade=2,search_radi=1)
+#DeHalo_alpha_2BD(customfix="clp.BilinearResize(Round(Width(clp)*1.5), Round(Height(clp)*1.5)).invert.mt_expand(mode=mt_circle).invert.BilinearResize(Width(clp),Height(clp))",ss=1,darkstr=0.01,search_rade=2,search_radi=1) #old
+
+sfilmhaloscale=1620/Height()
+DeHalo_alpha_2BD(customfix="clp.BilinearResize(Round(Width(clp)*"+string(sfilmhaloscale)+"), Round(Height(clp)*"+string(sfilmhaloscale)+")).invert.mt_expand(mode=mt_circle).invert.BilinearResize(Width(clp),Height(clp))",ss=1,darkstr=0.01,search_rade=2,search_radi=1).FineDehalo_contrasharp(last,1)
