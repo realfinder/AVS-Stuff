@@ -1,7 +1,7 @@
 #-------------------------------------------------------------------#
 #                                                                   #
 #                     QTGMC 3.33 by Vit, 2012                       #
-#     QTGMC 3.393 2026 mod by A.SONY, based on v3.33d by Dogway     #
+#     QTGMC 3.394 2026 mod by A.SONY, based on v3.33d by Dogway     #
 #                                                                   #
 #   A high quality deinterlacer using motion-compensated temporal   #
 #  smoothing, with a range of features for quality and convenience  #
@@ -12,6 +12,10 @@
 # Full documentation is in the 'QTGMC' html file that may comes with this script, or even better see avisynth wiki
 #
 # --- LATEST CHANGES ---
+# v3.394s add flossy83 changes
+# - added Tuning="Animation" option to prevent character outline artefacts on 2d animation content
+# - prevent discarding every alternate frame's properties when InputType=2/3
+#
 # v3.393s
 # - add PhosphorSoft bool
 #
@@ -337,12 +341,16 @@ function QTGMC( clip Input, string "Preset", int "TR0", int "TR1", int "TR2", in
 	Tuning = default( Tuning, "None" )
 	tNum = (Tuning == "None"  ) ? 0 : \
 	       (Tuning == "DV-SD" ) ? 1 : \
-	       (Tuning == "DV-HD" ) ? 2 : 3
-	Assert( tNum < 3, "'Tuning' choice is invalid" )
+	       (Tuning == "DV-HD" ) ? 2 : \	   
+	       (Tuning == "Animation" ) ? 3 : 4
+	Assert( tNum < 4, "'Tuning' choice is invalid" )
 
-	# Tunings only affect blocksize in this version
-	bs = Select( tNum,  16, 16, 32 )
+	# Tunings only affect things in this version
+	# Apply tuning to blocksize
+	bs = Select( tNum,  16, 16, 32, 16 )
 	bs2 = (bs >= 16) ? 32 : bs * 2
+	# Apply tuning to motion repair 
+	Rep0 = tNum == 3 ? 13 : Rep0
 
 	#                                                               Very                                                        Very      Super      Ultra
 	# Preset groups:                                     Placebo    Slow      Slower    Slow      Medium    Fast      Faster    Fast      Fast       Fast       Draft
@@ -558,6 +566,7 @@ function QTGMC( clip Input, string "Preset", int "TR0", int "TR1", int "TR2", in
 	         (InputType == 1) ? planarClip : \
 	                            planarClip.Blur( 0,1 )
 	bobbed = (InputType == 0) && UseEdiExt > 1 ? bobbed.Vinverse() : bobbed
+	bobbed = tNum == 3 && InputType == 1 ? bobbed.Blur( 0,1 ) : bobbed  # other InputTypes already gets blur()
 
 	# If required, get any existing global clips with a matching "GlobalNames" setting. Unmatched values get NOP (= 0)
 	srchClip  = QTGMC_GetUserGlobal( GlobalNames, "srchClip",  ReuseGlobals )
@@ -843,6 +852,7 @@ function QTGMC( clip Input, string "Preset", int "TR0", int "TR1", int "TR2", in
 	# Create interpolated image as starting point for output
 	edi1 = defined(EdiExt) ? EdiExt.PointResize( w,h, 0,(EdiExt.Height()-h)/2, -0,h+epsilon ) : \
 	                         QTGMC_Interpolate( ediInput, InputType, EdiMode, NNSize, NNeurons, EdiQual, EdiMaxD, EdiThreads, pscrn, bobbed, ChromaEdi )
+	edi1 = AvsPlusVersionNumber >= 3276 && (!defined(EdiExt) && (InputType == 2 || InputType == 3)) ? propCopy(edi1, innerClip, merge=false) : edi1
 
 	# >>>> Switch to planar YUY2 during next step - remains planar until very end of script except blurring for back blending & SVThin
 

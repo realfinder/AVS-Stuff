@@ -1,7 +1,7 @@
 #-------------------------------------------------------------------#
 #                                                                   #
-#                           STGMC 3.393                             #
-#                       it need QTGMC 3.393s                        #
+#                           STGMC 3.394                             #
+#                       it need QTGMC 3.394s                        #
 #                                                                   #
 #-------------------------------------------------------------------#
 
@@ -24,13 +24,16 @@ function STGMC( clip Input, string "Preset", int "TR0", int "TR1", int "TR2", in
     STGMC2Def     = default( STGMC2Def,          false) #some of my recommended settings (set it to true to feel like having STGMC2())
     TV_range      = default( TV_range, !(Isrgb(input)))
 STGMC2Def ? eval("""
+    Tuning = default( Tuning, "None" )
         sisphbd = AvsPlusVersionNumber > 2294
 	sischbd = sisphbd ? Input.BitsPerComponent() > 8 : false
     n16d          = default( n16d,            !sischbd)
     FastMA        = default( FastMA,              true)
     xflateMaTo    = default( xflateMaTo,          true)
-    PhosphorSoft  = default( PhosphorSoft,        true)
-    EdiMode       = sischbd ? EdiMode : default( EdiMode, "BWDIF+EEDI3")
+    sdoPhosSoft   = Tuning !="Animation"
+    PhosphorSoft  = default( PhosphorSoft, sdoPhosSoft)
+    EdiMode       = !PhosphorSoft || sischbd ? EdiMode : default( EdiMode, "BWDIF+EEDI3")
+    ThSCD1        = default( ThSCD1,  default(InputType, 0) != 0 ? 400 : 180 ) # 400 = MVTools default
 """) : nop()
 QTGMC( Input, Preset, TR0, TR1, TR2, Rep0, Rep1, Rep2, EdiMode, RepChroma, \
                     NNSize, NNeurons, EdiQual, EdiMaxD, ChromaEdi, EdiThreads, EdiExt, Sharpness, \
