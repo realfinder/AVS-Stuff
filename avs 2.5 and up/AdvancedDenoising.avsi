@@ -1,4 +1,4 @@
-# Advanced Denoising v1.915
+# Advanced Denoising v1.916
 # Collections of Functions
 
 ### Functions list:-
@@ -6,6 +6,7 @@
 # MotionRamp
 # admfilter
 # edgesidebleed
+# chromaedgesidebleed
 # chromasidebleed
 # sComb
 # scombmask
@@ -259,21 +260,62 @@ sisyuy2 ? converttoyuy2() : last
 
 
 ##########
+#chroma edge sidebleed v 1.0
+#same as edgesidebleed but for chroma
+##########
+function chromaedgesidebleed(clip input, bool "fright", float "w32", float "w16", float "w8", float "w4", float "w2", bool "bleed", int "mode", float "w1", float "w3") {
+fright  = default(fright, true)
+w2     = Default(w2,     0.05)
+w4     = Default(w4,     0.05)
+w8     = Default(w8,     0.05)
+w16    = Default(w16,     0.05)
+w32    = Default(w32,    0.05)
+w1     = Default(w1,      0.05)
+w3     = Default(w3,      0.05)
+mode   = default(mode,       0)
+avs26  = !(VersionNumber() < 2.6)
+bleed  = default(bleed, avs26)
+
+
+input = fright ? input.FlipHorizontal() : input
+
+sisyuy2 = input.isyuy2()
+input = sisyuy2 && avs26 ? input.converttoyv16() : input
+
+sisphbd = AvsPlusVersionNumber > 2294
+sislumaonly = sisphbd ? input.isy() : !avs26 ? false : input.isy8()
+Assert(!sislumaonly, "why you use this on no chroma clip?!")
+
+y=!avs26 ? input : sisphbd ? input.converttoy() : input.converttoy8()
+u=!avs26 ? input.utoy() : sisphbd ? input.ExtractU() : input.utoy8()
+v=!avs26 ? input.vtoy() : sisphbd ? input.ExtractV() : input.vtoy8()
+
+u=u.edgesidebleed(w32, w16, w8, w4, w2, bleed, false, mode, w1, w3)
+v=v.edgesidebleed(w32, w16, w8, w4, w2, bleed, false, mode, w1, w3)
+YToUV(u,v,y)
+sisyuy2 ? converttoyuy2() : last
+fright ? FlipHorizontal() : last
+}
+
+
+##########
 #chroma edge side bleed (aka pink artifacts) fix, by A.SONY
 ##########
-function chromasidebleed(clip input, int "diameter", float "sDev", float "iDev", float "cs", bool "bic", string "cplace", bool "d2", int "kernS", int "kernI", int "resType")
+function chromasidebleed(clip input, int "diameter", float "sDev", float "iDev", float "cs", bool "bic", string "cplace", bool "d2", int "kernS", int "kernI", int "resType", bool "interlaced")
 {
-diameter  = default (diameter,    11)
-sDev      = default (sDev,      31.1)
-iDev      = default (iDev,      15.1)
-d2        = default (d2,        true)
-kernS     = default (kernS,        8)
-kernI     = default (kernI,        3)
-restype   = default (restype,      0)
-bic       = default (bic,       true)
-cplace    = default (cplace, "MPEG2")
+diameter  = default (diameter,      11)
+sDev      = default (sDev,        31.1)
+iDev      = default (iDev,        15.1)
+d2        = default (d2,          true)
+kernS     = default (kernS,          8)
+kernI     = default (kernI,          3)
+restype   = default (restype,        0)
+bic       = default (bic,         true)
+cplace    = default (cplace,   "MPEG2")
+interlace = default (interlaced, false)
 
 avs25   = VersionNumber() < 2.6
+input = interlace ? input.SeparateFields() : input
 sisyuy2 = input.isyuy2()
 input = sisyuy2 && !avs25 ? input.converttoyv16() : input
 
@@ -285,14 +327,15 @@ sislumaonly = sisphbd ? input.isy() : avs25 ? false : input.isy8()
 Assert(!sislumaonly, "why you use this on no chroma clip?!")
 
 y=avs25 ? input : sisphbd ? input.converttoy() : input.converttoy8()
-u=avs25 ? input.utoy() : input.utoy8()
-v=avs25 ? input.vtoy() : input.vtoy8()
+u=avs25 ? input.utoy() : sisphbd ? input.ExtractU() : input.utoy8()
+v=avs25 ? input.vtoy() : sisphbd ? input.ExtractV() : input.vtoy8()
 cshift = (cplace == "MPEG1" && IsYV12(input)) || IsYV24(input) ? 0 : -0.5
 ych = sisfullchr ? y : bic ? y.BicubicResize(u.width(), v.height(), 1, 0, src_left=cshift) : y.BilinearResize(u.width(), v.height(), src_left=cshift)
 u=u.svsTBilateral(diameterL=diameter, sDevL=sDev, iDevL=iDev, csL=cs, d2=d2, chroma=chroma, ppclip=ych, kernS=kernS, kernI=kernI, resType=resType)
 v=v.svsTBilateral(diameterL=diameter, sDevL=sDev, iDevL=iDev, csL=cs, d2=d2, chroma=chroma, ppclip=ych, kernS=kernS, kernI=kernI, resType=resType)
 YToUV(u,v,y)
 sisyuy2 ? converttoyuy2() : last
+interlace ? Weave() : last
 }
 
 
