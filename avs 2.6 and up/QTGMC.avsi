@@ -12,6 +12,10 @@
 # Full documentation is in the 'QTGMC' html file that may comes with this script, or even better see avisynth wiki
 #
 # --- LATEST CHANGES ---
+# v3.395s (mod)
+# - Motion search clip is built from luma only when ChromaMotion=false (the search does not read chroma), faster with the same output.
+#   MSuper still gets a YUV clip (search clip luma + bob chroma, not read with chroma=false), so the hierarchical levels and vectors are unchanged.
+#
 # v3.394s add flossy83 changes
 # - added Tuning="Animation" option to prevent character outline artefacts on 2d animation content
 # - prevent discarding every alternate frame's properties when InputType=2/3
@@ -589,26 +593,32 @@ function QTGMC( clip Input, string "Preset", int "TR0", int "TR1", int "TR2", in
 	CMts = ChromaMotion ? 255 :  0
 	CMrg = ChromaMotion ? 12  : -1
 
+	# Without ChromaMotion the motion search reads luma only, so build the search clip from luma only (skips all chroma work of the search clip chain).
+	# Not used with a reused search clip, Y input, PhosphorSoft or TV_range+lsb
+	srchY = !ChromaMotion && !IsClip(srchClip) && !bobbed.IsY() && !CRTSoft && !(TV_range && lsb)
+	sbob  = srchY ? bobbed.ExtractY() : bobbed
+
 	# The bobbed clip will shimmer due to being derived from alternating fields. Temporally smooth over the neighboring frames using a binomial kernel. Binomial
 	# kernels give equal weight to even and odd frames and hence average away the shimmer. The two kernels used are [1 2 1] and [1 4 6 4 1] for radius 1 and 2.
 	# These kernels are approximately Gaussian kernels, which work well as a prefilter before motion analysis (hence the original name for this script)
 	# Create linear weightings of neighbors first                                                             -2    -1     0    1     2
-	ts1 = (!IsClip(srchClip) && TR0 > 0 && !CRTSoft) ? bobbed.TemporalSoften( 1, 255,CMts, 28, 2 ) : NOP()  # 0.00  0.33  0.33  0.33  0.00
-	ts2 = (!IsClip(srchClip) && TR0 > 1 && !CRTSoft) ? bobbed.TemporalSoften( 2, 255,CMts, 28, 2 ) : NOP()  # 0.20  0.20  0.20  0.20  0.20
+	ts1 = (!IsClip(srchClip) && TR0 > 0 && !CRTSoft) ? sbob.TemporalSoften( 1, 255,CMts, 28, 2 ) : NOP()  # 0.00  0.33  0.33  0.33  0.00
+	ts2 = (!IsClip(srchClip) && TR0 > 1 && !CRTSoft) ? sbob.TemporalSoften( 2, 255,CMts, 28, 2 ) : NOP()  # 0.20  0.20  0.20  0.20  0.20
 	ts1 = (!IsClip(srchClip) && TR0 > 0 && CRTSoft) ? bobbed.Overlay( bobbed.reduceflicker(strength=1), mode="Lighten" ) : ts1
 
 	# Combine linear weightings to give binomial weightings - TR0=0: (1), TR0=1: (1:2:1), TR0=2: (1:4:6:4:1)
 	domtr02 = TR0 == -2 && !(InputType == 0 && UseEdiExt > 1)
 	domtr01 = TR0 == -1 && !(InputType == 0 && UseEdiExt > 1)
 	binomial0 = IsClip(srchClip) ? NOP() : \
-	  domtr02 && defined(EdiExt) ? isyuy2(EdiExt) ? EdiExt.nonyuy2clipin(true).Vinverse() : EdiExt.Vinverse() : TR0 == -2 ? bobbed : \
-	  domtr01 && defined(EdiExt) ? isyuy2(EdiExt) ? EdiExt.nonyuy2clipin(true) : EdiExt : TR0 == -1 ? bobbed : \
-	            (TR0 == 0)       ? bobbed : \
-	            (TR0 == 1)       ? CRTSoft ? ts1 : (ChromaMotion ? ts1.Merge( bobbed, 0.25 ) : ts1.MergeLuma( bobbed, 0.25 )) : \
-	                               CRTSoft ? ts1 : (ChromaMotion ? ts1.Merge( ts2, 0.357 ).Merge( bobbed, 0.125 ) : ts1.MergeLuma( ts2, 0.357 ).MergeLuma( bobbed, 0.125 ))
+	  domtr02 && defined(EdiExt) ? isyuy2(EdiExt) ? EdiExt.nonyuy2clipin(true).Vinverse() : EdiExt.Vinverse() : TR0 == -2 ? sbob : \
+	  domtr01 && defined(EdiExt) ? isyuy2(EdiExt) ? EdiExt.nonyuy2clipin(true) : EdiExt : TR0 == -1 ? sbob : \
+	            (TR0 == 0)       ? sbob : \
+	            (TR0 == 1)       ? CRTSoft ? ts1 : (ChromaMotion || srchY ? ts1.Merge( sbob, 0.25 ) : ts1.MergeLuma( sbob, 0.25 )) : \
+	                               CRTSoft ? ts1 : (ChromaMotion || srchY ? ts1.Merge( ts2, 0.357 ).Merge( sbob, 0.125 ) : ts1.MergeLuma( ts2, 0.357 ).MergeLuma( sbob, 0.125 ))
+	binomial0 = srchY && IsClip(binomial0) && !binomial0.IsY() ? binomial0.ExtractY() : binomial0 # EdiExt is YUV
 
 	# Remove areas of difference between temporal blurred motion search clip and bob that are not due to bob-shimmer - removes general motion blur
-	repair0 = (IsClip(srchClip) || Rep0 == 0) ? binomial0 : binomial0.QTGMC_KeepOnlyBobShimmerFixes( bobbed, Rep0, (RepChroma && ChromaMotion), xflateMaTo )
+	repair0 = (IsClip(srchClip) || Rep0 == 0) ? binomial0 : binomial0.QTGMC_KeepOnlyBobShimmerFixes( sbob, Rep0, (RepChroma && ChromaMotion), xflateMaTo )
 
 	# Blur image and soften edges to assist in motion matching of edge blocks. Blocks are matched by SAD (sum of absolute differences between blocks), but even
 	# a slight change in an edge from frame to frame will give a high SAD due to the higher contrast of edges
@@ -616,8 +626,8 @@ function QTGMC( clip Input, string "Preset", int "TR0", int "TR1", int "TR2", in
 	              (SrchClipPP == 1) ? repair0.BilinearResize( w/2, h/2 ).RemoveGrain( 12,CMrg).BilinearResize( w, h ) : \
 	                                  repair0.RemoveGrain( 12,CMrg).GaussResize( w,h, 0,0, w+epsilon,h+epsilon, p=2 )
 
-	spatialBlur = (IsClip(spatialBlur) && SrchClipPP > 1) ? (ChromaMotion ? spatialBlur.Merge( repair0, 0.1 ) : spatialBlur.MergeLuma( repair0, 0.1 )) : spatialBlur
-	tweaked     = (!IsClip(srchClip) && SrchClipPP > 1) ? mt_lutxy( repair0, bobbed, "x 3 scalef + y < x 3 scalef + x 3 scalef - y > x 3 scalef - y ? ?", use_expr=2, U=CMmt,V=CMmt ) : NOP()
+	spatialBlur = (IsClip(spatialBlur) && SrchClipPP > 1) ? (ChromaMotion || srchY ? spatialBlur.Merge( repair0, 0.1 ) : spatialBlur.MergeLuma( repair0, 0.1 )) : spatialBlur
+	tweaked     = (!IsClip(srchClip) && SrchClipPP > 1) ? mt_lutxy( repair0, sbob, "x 3 scalef + y < x 3 scalef + x 3 scalef - y > x 3 scalef - y ? ?", use_expr=2, U=CMmt,V=CMmt ) : NOP()
 	srchcheck   = IsClip(srchClip)
 	srchClip    = srchcheck         ? srchClip : \
 	              (SrchClipPP == 0) ? repair0 : \
@@ -625,6 +635,10 @@ function QTGMC( clip Input, string "Preset", int "TR0", int "TR1", int "TR2", in
 	                                  spatialBlur.mt_lutxy( tweaked, "x 7 scalef + y < x 2 scalef + x 7 scalef - y > x 2 scalef - x 51 * y 49 * + 100 / ? ?", use_expr=2, U=CMmt,V=CMmt )
 	srchClip    = tv_range && !srchcheck ? srchClip.Dither_Luma_Rebuild(S0=Str,c=Amp,slice=false,lsb=lsb,uv=CMmt) : srchClip
 	srchClip    = sbpc > 8 && FastMA ? srchClip.ConvertBits(8,dither=1) : srchClip
+	# Luma-only search clip back to the input format (luma = search clip, chroma = bob, not read by MSuper/MAnalyse with chroma=false):
+	# MSuper of a Y clip builds other hierarchical levels than of YUV (vectors would change), MMask and the exported global need the YUV format
+	srchFmt     = srchY ? (sbpc > 8 && FastMA ? bobbed.ConvertBits(8,dither=1) : bobbed) : NOP()
+	srchClip    = srchY ? CombinePlanes( srchClip, srchFmt, planes="YUV", source_planes="YUV", sample_clip=srchFmt ) : srchClip
 	# Calculate forward and backward motion vectors from motion search clip
 	
 	#if MEus=true - create SubPel_x upsized clip for process with pel=1, if false - pass standard srchClip
