@@ -1,4 +1,4 @@
-# Advanced Denoising v1.917
+# Advanced Denoising v1.918
 # Collections of Functions
 
 ### Functions list:-
@@ -8,6 +8,7 @@
 # edgesidebleed
 # chromaedgesidebleed
 # chromasidebleed
+# chromasidebleed2
 # sComb
 # scombmask
 # filtering_wsb
@@ -334,6 +335,35 @@ cshift = (cplace == "MPEG1" && IsYV12(input)) || IsYV24(input) ? 0 : -0.5
 ych = sisfullchr ? y : bic ? y.BicubicResize(u.width(), v.height(), 1, 0, src_left=cshift) : y.BilinearResize(u.width(), v.height(), src_left=cshift)
 u=u.svsTBilateral(diameterL=diameter, sDevL=sDev, iDevL=iDev, csL=cs, d2=d2, chroma=chroma, ppclip=ych, kernS=kernS, kernI=kernI, resType=resType)
 v=v.svsTBilateral(diameterL=diameter, sDevL=sDev, iDevL=iDev, csL=cs, d2=d2, chroma=chroma, ppclip=ych, kernS=kernS, kernI=kernI, resType=resType)
+YToUV(u,v,y)
+sisyuy2 ? converttoyuy2() : last
+interlace ? Weave() : last
+}
+
+
+# chromasidebleed2 v1.0, similar to chromasidebleed()
+function chromasidebleed2(clip input, float "sigmaS", float "sigmaR", int "algorithm", int "PBFICnum", bool "bic", string "cplace", bool "interlaced")
+{
+bic       = default (bic,         true)
+cplace    = default (cplace,   "MPEG2")
+interlace = default (interlaced, false)
+
+input = interlace ? input.SeparateFields() : input
+sisyuy2 = input.isyuy2()
+input = sisyuy2 ? input.converttoyv16() : input
+
+sisphbd = AvsPlusVersionNumber > 2294
+sisfullchr = sisphbd ? input.is444() : input.isyv24()
+sislumaonly = sisphbd ? input.isy() : input.isy8()
+Assert(!sislumaonly, "why you use this on no chroma clip?!")
+
+y=sisphbd ? input.converttoy() : input.converttoy8()
+u=sisphbd ? input.ExtractU() : input.utoy8()
+v=sisphbd ? input.ExtractV() : input.vtoy8()
+cshift = (cplace == "MPEG1" && IsYV12(input)) || IsYV24(input) ? 0 : -0.5
+ych = sisfullchr ? y : bic ? y.BicubicResize(u.width(), v.height(), 1, 0, src_left=cshift) : y.BilinearResize(u.width(), v.height(), src_left=cshift)
+u=u.Bilateral(ych, sigmaSY=sigmaS, sigmaRY=sigmaR, algorithmY=algorithm, PBFICnumY=PBFICnum)
+v=v.Bilateral(ych, sigmaSY=sigmaS, sigmaRY=sigmaR, algorithmY=algorithm, PBFICnumY=PBFICnum)
 YToUV(u,v,y)
 sisyuy2 ? converttoyuy2() : last
 interlace ? Weave() : last
