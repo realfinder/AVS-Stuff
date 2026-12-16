@@ -594,9 +594,9 @@ function QTGMC( clip Input, string "Preset", int "TR0", int "TR1", int "TR2", in
 	CMrg = ChromaMotion ? 12  : -1
 
 	# Without ChromaMotion the motion search reads luma only, so build the search clip from luma only (skips all chroma work of the search clip chain).
-	# Not used with a reused search clip, Y input, PhosphorSoft or TV_range+lsb
-	srchY = !ChromaMotion && !IsClip(srchClip) && !bobbed.IsY() && !CRTSoft && !(TV_range && lsb)
-	sbob  = srchY ? bobbed.ExtractY() : bobbed
+	# Not used with a reused search clip, Y or RGB input, PhosphorSoft or TV_range+lsb
+	srchY = !ChromaMotion && !IsClip(srchClip) && !bobbed.sh_isy() && !bobbed.IsRGB() && !CRTSoft && !(TV_range && lsb)
+	sbob  = srchY ? bobbed.sh_ConvertToY() : bobbed
 
 	# The bobbed clip will shimmer due to being derived from alternating fields. Temporally smooth over the neighboring frames using a binomial kernel. Binomial
 	# kernels give equal weight to even and odd frames and hence average away the shimmer. The two kernels used are [1 2 1] and [1 4 6 4 1] for radius 1 and 2.
@@ -615,7 +615,7 @@ function QTGMC( clip Input, string "Preset", int "TR0", int "TR1", int "TR2", in
 	            (TR0 == 0)       ? sbob : \
 	            (TR0 == 1)       ? CRTSoft ? ts1 : (ChromaMotion || srchY ? ts1.Merge( sbob, 0.25 ) : ts1.MergeLuma( sbob, 0.25 )) : \
 	                               CRTSoft ? ts1 : (ChromaMotion || srchY ? ts1.Merge( ts2, 0.357 ).Merge( sbob, 0.125 ) : ts1.MergeLuma( ts2, 0.357 ).MergeLuma( sbob, 0.125 ))
-	binomial0 = srchY && IsClip(binomial0) && !binomial0.IsY() ? binomial0.ExtractY() : binomial0 # EdiExt is YUV
+	binomial0 = srchY && IsClip(binomial0) && !binomial0.sh_isy() ? binomial0.sh_ConvertToY() : binomial0 # EdiExt is YUV
 
 	# Remove areas of difference between temporal blurred motion search clip and bob that are not due to bob-shimmer - removes general motion blur
 	repair0 = (IsClip(srchClip) || Rep0 == 0) ? binomial0 : binomial0.QTGMC_KeepOnlyBobShimmerFixes( sbob, Rep0, (RepChroma && ChromaMotion), xflateMaTo )
@@ -638,7 +638,7 @@ function QTGMC( clip Input, string "Preset", int "TR0", int "TR1", int "TR2", in
 	# Luma-only search clip back to the input format (luma = search clip, chroma = bob, not read by MSuper/MAnalyse with chroma=false):
 	# MSuper of a Y clip builds other hierarchical levels than of YUV (vectors would change), MMask and the exported global need the YUV format
 	srchFmt     = srchY ? (sbpc > 8 && FastMA ? bobbed.ConvertBits(8,dither=1) : bobbed) : NOP()
-	srchClip    = srchY ? CombinePlanes( srchClip, srchFmt, planes="YUV", source_planes="YUV", sample_clip=srchFmt ) : srchClip
+	srchClip    = srchY ? sh_CombineLC( srchClip, srchFmt ) : srchClip
 	# Calculate forward and backward motion vectors from motion search clip
 	
 	#if MEus=true - create SubPel_x upsized clip for process with pel=1, if false - pass standard srchClip
