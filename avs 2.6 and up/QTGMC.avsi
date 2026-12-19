@@ -1,7 +1,7 @@
 #-------------------------------------------------------------------#
 #                                                                   #
 #                     QTGMC 3.33 by Vit, 2012                       #
-#     QTGMC 3.395 2026 mod by A.SONY, based on v3.33d by Dogway     #
+#     QTGMC 3.396 2026 mod by A.SONY, based on v3.33d by Dogway     #
 #                                                                   #
 #   A high quality deinterlacer using motion-compensated temporal   #
 #  smoothing, with a range of features for quality and convenience  #
@@ -12,6 +12,9 @@
 # Full documentation is in the 'QTGMC' html file that may comes with this script, or even better see avisynth wiki
 #
 # --- LATEST CHANGES ---
+# v3.396s
+# - ShutterBlur=2/3 fix by Selur
+#
 # v3.395s (mod)
 # - Motion search clip is built from luma only when ChromaMotion=false (the search does not read chroma), faster with the same output.
 #   MSuper still gets a YUV clip (search clip luma + bob chroma, not read with chroma=false), so the hierarchical levels and vectors are unchanged.
@@ -648,6 +651,10 @@ function QTGMC( clip Input, string "Preset", int "TR0", int "TR1", int "TR2", in
 	srchSuper_us = IsClip(srchSuper_us) ? srchSuper_us : \
 	            (maxTR > 0) ? defined(bomt) ? srchClip_us.MSuper( pel=(MEus) ? 1 : SubPel, sharp=SubPelInterp, hpad=hpad*SubPel_us, vpad=vpad*SubPel_us, chroma=ChromaMotion, mt=bomt ) : srchClip_us.MSuper( pel=(MEus) ? 1 : SubPel, sharp=SubPelInterp, hpad=hpad*SubPel_us, vpad=vpad*SubPel_us, chroma=ChromaMotion ) : NOP()
 
+	srchSuper = IsClip(srchSuper) ? srchSuper : (ShutterBlur < 2) ? NOP() : !(MEus && SubPel != 1) ? srchSuper_us : \
+            	    defined(bomt) ? srchClip.MSuper( pel=SubPel, sharp=SubPelInterp, hpad=hpad, vpad=vpad, chroma=ChromaMotion, mt=bomt ) \
+                          	  : srchClip.MSuper( pel=SubPel, sharp=SubPelInterp, hpad=hpad, vpad=vpad, chroma=ChromaMotion )
+
 	MAnalyseString = "blksize=BlockSize*SubPel_us, overlap=Overlap*SubPel_us, search=Search, searchparam=SearchParam, \
 	                                            pelsearch=PelSearch, truemotion=TrueMotion, lambda=Lambda, lsad=LSAD, pnew=PNew, plevel=PLevel, \
 	                                            global=GlobalMotion, DCT=DCT, chroma=ChromaMotion, temporal=temporal, trymany=trymany"
@@ -774,21 +781,21 @@ function QTGMC( clip Input, string "Preset", int "TR0", int "TR1", int "TR2", in
 	fVec6 = (MEus && maxTR > 5) ? MScaleVect(fVec6, scale=SubPel, mode=1, adjustSubPel=true) : fVec6
 
 	# Expose search clip, motion search super clip and motion vectors to calling script through globals
-	QTGMC_SetUserGlobal( GlobalNames, "srchClip",  srchClip,  ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "srchSuper", srchSuper, ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "srchSuper_us", srchSuper, ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "bVec1",     bVec1,     ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "fVec1",     fVec1,     ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "bVec2",     bVec2,     ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "fVec2",     fVec2,     ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "bVec3",     bVec3,     ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "fVec3",     fVec3,     ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "bVec4",     bVec4,     ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "fVec4",     fVec4,     ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "bVec5",     bVec5,     ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "fVec5",     fVec5,     ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "bVec6",     bVec6,     ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "fVec6",     fVec6,     ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "srchClip",     srchClip,     ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "srchSuper",    srchSuper,    ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "srchSuper_us", srchSuper_us, ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "bVec1",        bVec1,        ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "fVec1",        fVec1,        ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "bVec2",        bVec2,        ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "fVec2",        fVec2,        ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "bVec3",        bVec3,        ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "fVec3",        fVec3,        ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "bVec4",        bVec4,        ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "fVec4",        fVec4,        ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "bVec5",        bVec5,        ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "fVec5",        fVec5,        ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "bVec6",        bVec6,        ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "fVec6",        fVec6,        ReplaceGlobals )
 
 
 	#---------------------------------------
