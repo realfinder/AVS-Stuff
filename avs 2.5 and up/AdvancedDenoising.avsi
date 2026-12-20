@@ -1,4 +1,4 @@
-# Advanced Denoising v1.919
+# Advanced Denoising v1.920
 # Collections of Functions
 
 ### Functions list:-
@@ -341,7 +341,7 @@ interlace ? Weave() : last
 }
 
 
-# chromasidebleed2 v1.1, similar to chromasidebleed()
+# chromasidebleed2 v1.12, similar to chromasidebleed()
 function chromasidebleed2(clip input, float "sigmaS", float "sigmaR", int "algorithm", int "PBFICnum", bool "bic", string "cplace", bool "interlaced")
 {
 bic       = default (bic,         true)
@@ -358,7 +358,7 @@ Assert(!sislumaonly, "why you use this on no chroma clip?!")
 
 y=input.sh_ConvertToY()
 u=input.sh_ExtractU()
-v=input.ExtractV()
+v=input.sh_ExtractV()
 cshift = (cplace == "MPEG1" && sh_is420(input)) || sisfullchr ? 0 : -0.5
 ych = sisfullchr ? y : bic ? y.BicubicResize(u.width(), v.height(), 1, 0, src_left=cshift) : y.BilinearResize(u.width(), v.height(), src_left=cshift)
 u=u.Bilateral(ych, sigmaSY=sigmaS, sigmaRY=sigmaR, algorithmY=algorithm, PBFICnumY=PBFICnum)
