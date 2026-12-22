@@ -21,6 +21,7 @@
 # AnimeMask4
 # SRFEdgeMask
 # SRFEdgeMask2
+# bleedingAnalogChromaFixer
 
 ####################################################
 
@@ -691,7 +692,7 @@ Function AnimeMask4(clip c, bool "hm", bool "vm", string "_expr", int "mode")
 }
 
 
-# real edge mask v1.0
+# real edge mask v1.1
 function SRFEdgeMask(clip clip, float "hr", float "vr", float "strength", int "maskfrom", string "cplace", bool "subup", bool "FastHBD")
 {
 cplace  = default (cplace, "MPEG2")
@@ -699,7 +700,8 @@ hr = Default(hr, 2)
 vr = Default(vr, hr)
 strength = Default(strength, 55)
 maskfrom = Default(maskfrom, 1) # 0=luma only, 1=luma+chroma in Y, 2=chroma only in Y, 3=luma+chroma in YUV
-maskfrom = sh_isy(clip) ? 0 : maskfrom
+nochr = sh_isy(clip)
+maskfrom = nochr ? 0 : maskfrom
 FastHBD = Default(FastHBD, true)
 
 sisphbd  = AvsPlusVersionNumber > 2294
@@ -714,9 +716,9 @@ cshift = maskfrom != 1 ? nop() : (cplace == "MPEG1" && sh_is420(clip)) || sh_is4
 
 ClLBD=dofastHBD ? clip.Convertbits(8) : clip
 
-ULBD=sh_ExtractU(ClLBD)
-VLBD=sh_ExtractV(ClLBD)
-YLBD=sh_ConvertToY(ClLBD)
+ULBD=nochr ? nop() : sh_ExtractU(ClLBD)
+VLBD=nochr ? nop() : sh_ExtractV(ClLBD)
+YLBD=nochr ? ClLBD : sh_ConvertToY(ClLBD)
  
 U_D = maskfrom == 0 ? nop() : ULBD.mt_lut("x range_half < range_half x - 2 * 0 ?", use_expr=2)
  
@@ -753,7 +755,7 @@ maskfrom == 0 ? Y_mask : maskfrom == 2 ? UV_mask : maskfrom == 3 ? YToUV(UV_mask
 dofastHBD ? Convertbits(sBitsPerComponent) : last
 }
 
-# SRFEdgeMask2 v1.0
+# SRFEdgeMask2 v1.1
 # similar to SRFEdgeMask
 function SRFEdgeMask2(clip clip, bool "hm", bool "vm", float "strength", int "maskfrom", string "cplace", bool "subup", bool "FastHBD")
 {
@@ -763,7 +765,8 @@ Assert(!(!hm && !vm), "SRFEdgeMask2: you cant have both hm and vm as false.")
 cplace  = default (cplace, "MPEG2")
 maskfrom = Default(maskfrom, 0) # 0=luma only, 1=luma+chroma in Y, 2=chroma only in Y, 3=luma+chroma in YUV
 strength = Default(strength, 64)
-maskfrom = sh_isy(clip) ? 0 : maskfrom
+nochr = sh_isy(clip)
+maskfrom = nochr ? 0 : maskfrom
 FastHBD = Default(FastHBD, false)
 
 sisphbd  = AvsPlusVersionNumber > 2294
@@ -778,9 +781,9 @@ cshift = maskfrom != 1 ? nop() : (cplace == "MPEG1" && sh_is420(clip)) || sh_is4
 
 ClLBD=dofastHBD ? clip.Convertbits(8) : clip
 
-ULBD=sh_ExtractU(ClLBD)
-VLBD=sh_ExtractV(ClLBD)
-YLBD=sh_ConvertToY(ClLBD)
+ULBD=nochr ? nop() : sh_ExtractU(ClLBD)
+VLBD=nochr ? nop() : sh_ExtractV(ClLBD)
+YLBD=nochr ? ClLBD : sh_ConvertToY(ClLBD)
  
 U_D = maskfrom == 0 ? nop() : ULBD.mt_lut("x range_half < range_half x - 2 * 0 ?", use_expr=2)
  
@@ -815,4 +818,28 @@ Y_mask=maskfrom == 2 ? nop() : mt_logic(Yi_mask.mt_expand(mode=expandmode),Yo_ma
 
 maskfrom == 0 ? Y_mask : maskfrom == 2 ? UV_mask : maskfrom == 3 ? YToUV(UV_mask, UV_mask, Y_mask) : subup ? mt_logic(UV_mask.BilinearResize(Width(YLBD),Height(YLBD),src_left=cshift), Y_mask, "max") : mt_logic(UV_mask, Y_mask.BilinearResize(Width(ULBD),Height(VLBD),src_left=cshift), "max")
 dofastHBD ? Convertbits(sBitsPerComponent) : last
+}
+
+
+# bleedingAnalogChromaFixer v1.0
+Function bleedingAnalogChromaFixer(clip c, int "HDepth", clip "mask")
+{
+    Assert(!sh_isy(c), "bleedingAnalogChromaFixer: not work with Greyscale video")
+    HDepth = default(HDepth, 16)
+    Lw=width(c)
+    Lh=height(c)
+y=sh_ConvertToY(c)
+u=sh_ExtractU(c)
+v=sh_ExtractV(c)
+    Cw=width(u)
+    Ch=height(v)
+swarpmask = default(mask, y.MiniDeen().SRFEdgeMask2(true, false,32).aWarpSharp2(depthv=0).Santiag().BilinearResize(Lw*4, Lh, 0.375).aBlur(type=3).MatchColorFormat(c)) #if you use external mask then it should be left aligned
+yx4=y.BilinearResize(Lw*4, Lh, 0.375)
+ux4=u.BilinearResize(Cw*4, Ch, 0.375)
+vx4=v.BilinearResize(Cw*4, Ch, 0.375)
+yuvx4=YToUV(ux4,vx4,yx4)
+yuvx4.aWarp(swarpmask, depth=HDepth, depthvc=0, chroma=6, cplace="MPEG2")
+u=sh_ExtractU().PointResize(Cw,Ch) #or z_PointResize(Cw,Ch, src_left=-1.5)
+v=sh_ExtractV().PointResize(Cw,Ch)
+YToUV(u,v,y)
 }
