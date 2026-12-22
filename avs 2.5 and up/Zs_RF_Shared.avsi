@@ -1,5 +1,5 @@
 # Shared Functions and utility
-# V1.165
+# V1.166
 
 ### Functions list:-
 # sh_StrReplace
@@ -95,6 +95,7 @@
 # sh_ExtractU
 # sh_ExtractV
 # sh_ConvertToY
+# sh_CombineLC
 
 #################################################
 
@@ -1887,6 +1888,11 @@ Function sh_ExtractV(clip clip)
 Function sh_ConvertToY(clip clip)
 {
  AvsPlusVersionNumber > 2294 ? ConvertToY(clip) : ConvertToY8(clip)
+}
+
+Function sh_CombineLC(clip l, clip c)
+{
+ AvsPlusVersionNumber > 2294 ? CombinePlanes(l, c, planes="YUV", source_planes="YUV", sample_clip=c) : YToUV(c.UToY8(), c.VToY8(), l)
 }
 
 

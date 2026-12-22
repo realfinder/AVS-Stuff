@@ -1,4 +1,4 @@
-# Advanced Denoising v1.915
+# Advanced Denoising v1.921
 # Collections of Functions
 
 ### Functions list:-
@@ -6,7 +6,9 @@
 # MotionRamp
 # admfilter
 # edgesidebleed
+# chromaedgesidebleed
 # chromasidebleed
+# chromasidebleed2
 # sComb
 # scombmask
 # filtering_wsb
@@ -15,6 +17,11 @@
 # sypixsub
 # LUTComb
 # sGConvolution
+# AnimeMask3
+# AnimeMask4
+# SRFEdgeMask
+# SRFEdgeMask2
+# bleedingAnalogChromaFixer
 
 ####################################################
 
@@ -259,21 +266,62 @@ sisyuy2 ? converttoyuy2() : last
 
 
 ##########
+#chroma edge sidebleed v 1.0
+#same as edgesidebleed but for chroma
+##########
+function chromaedgesidebleed(clip input, bool "fright", float "w32", float "w16", float "w8", float "w4", float "w2", bool "bleed", int "mode", float "w1", float "w3") {
+fright  = default(fright, true)
+w2     = Default(w2,     0.05)
+w4     = Default(w4,     0.05)
+w8     = Default(w8,     0.05)
+w16    = Default(w16,     0.05)
+w32    = Default(w32,    0.05)
+w1     = Default(w1,      0.05)
+w3     = Default(w3,      0.05)
+mode   = default(mode,       0)
+avs26  = !(VersionNumber() < 2.6)
+bleed  = default(bleed, avs26)
+
+
+input = fright ? input.FlipHorizontal() : input
+
+sisyuy2 = input.isyuy2()
+input = sisyuy2 && avs26 ? input.converttoyv16() : input
+
+sisphbd = AvsPlusVersionNumber > 2294
+sislumaonly = sisphbd ? input.isy() : !avs26 ? false : input.isy8()
+Assert(!sislumaonly, "why you use this on no chroma clip?!")
+
+y=!avs26 ? input : sisphbd ? input.converttoy() : input.converttoy8()
+u=!avs26 ? input.utoy() : sisphbd ? input.ExtractU() : input.utoy8()
+v=!avs26 ? input.vtoy() : sisphbd ? input.ExtractV() : input.vtoy8()
+
+u=u.edgesidebleed(w32, w16, w8, w4, w2, bleed, false, mode, w1, w3)
+v=v.edgesidebleed(w32, w16, w8, w4, w2, bleed, false, mode, w1, w3)
+YToUV(u,v,y)
+sisyuy2 ? converttoyuy2() : last
+fright ? FlipHorizontal() : last
+}
+
+
+##########
 #chroma edge side bleed (aka pink artifacts) fix, by A.SONY
 ##########
-function chromasidebleed(clip input, int "diameter", float "sDev", float "iDev", float "cs", bool "bic", string "cplace", bool "d2", int "kernS", int "kernI", int "resType")
+function chromasidebleed(clip input, int "diameter", float "sDev", float "iDev", float "cs", bool "bic", string "cplace", bool "d2", int "kernS", int "kernI", int "resType", bool "interlaced")
 {
-diameter  = default (diameter,    11)
-sDev      = default (sDev,      31.1)
-iDev      = default (iDev,      15.1)
-d2        = default (d2,        true)
-kernS     = default (kernS,        8)
-kernI     = default (kernI,        3)
-restype   = default (restype,      0)
-bic       = default (bic,       true)
-cplace    = default (cplace, "MPEG2")
+diameter  = default (diameter,      11)
+sDev      = default (sDev,        31.1)
+iDev      = default (iDev,        15.1)
+d2        = default (d2,          true)
+kernS     = default (kernS,          8)
+kernI     = default (kernI,          3)
+restype   = default (restype,        0)
+bic       = default (bic,         true)
+cplace    = default (cplace,   "MPEG2")
+interlace = default (interlaced, false)
 
 avs25   = VersionNumber() < 2.6
+input = interlace ? input.SeparateFields() : input
 sisyuy2 = input.isyuy2()
 input = sisyuy2 && !avs25 ? input.converttoyv16() : input
 
@@ -285,14 +333,43 @@ sislumaonly = sisphbd ? input.isy() : avs25 ? false : input.isy8()
 Assert(!sislumaonly, "why you use this on no chroma clip?!")
 
 y=avs25 ? input : sisphbd ? input.converttoy() : input.converttoy8()
-u=avs25 ? input.utoy() : input.utoy8()
-v=avs25 ? input.vtoy() : input.vtoy8()
-cshift = (cplace == "MPEG1" && IsYV12(input)) || IsYV24(input) ? 0 : -0.5
+u=avs25 ? input.utoy() : sisphbd ? input.ExtractU() : input.utoy8()
+v=avs25 ? input.vtoy() : sisphbd ? input.ExtractV() : input.vtoy8()
+cshift = (cplace == "MPEG1" && sh_is420(input)) || sisfullchr ? 0 : -0.5
 ych = sisfullchr ? y : bic ? y.BicubicResize(u.width(), v.height(), 1, 0, src_left=cshift) : y.BilinearResize(u.width(), v.height(), src_left=cshift)
 u=u.svsTBilateral(diameterL=diameter, sDevL=sDev, iDevL=iDev, csL=cs, d2=d2, chroma=chroma, ppclip=ych, kernS=kernS, kernI=kernI, resType=resType)
 v=v.svsTBilateral(diameterL=diameter, sDevL=sDev, iDevL=iDev, csL=cs, d2=d2, chroma=chroma, ppclip=ych, kernS=kernS, kernI=kernI, resType=resType)
 YToUV(u,v,y)
 sisyuy2 ? converttoyuy2() : last
+interlace ? Weave() : last
+}
+
+
+# chromasidebleed2 v1.12, similar to chromasidebleed()
+function chromasidebleed2(clip input, float "sigmaS", float "sigmaR", int "algorithm", int "PBFICnum", bool "bic", string "cplace", bool "interlaced")
+{
+bic       = default (bic,         true)
+cplace    = default (cplace,   "MPEG2")
+interlace = default (interlaced, false)
+
+input = interlace ? input.SeparateFields() : input
+sisyuy2 = input.isyuy2()
+input = sisyuy2 ? input.converttoyv16() : input
+
+sisfullchr = sh_is444(input)
+sislumaonly = sh_isy(input)
+Assert(!sislumaonly, "why you use this on no chroma clip?!")
+
+y=input.sh_ConvertToY()
+u=input.sh_ExtractU()
+v=input.sh_ExtractV()
+cshift = (cplace == "MPEG1" && sh_is420(input)) || sisfullchr ? 0 : -0.5
+ych = sisfullchr ? y : bic ? y.BicubicResize(u.width(), v.height(), 1, 0, src_left=cshift) : y.BilinearResize(u.width(), v.height(), src_left=cshift)
+u=u.Bilateral(ych, sigmaSY=sigmaS, sigmaRY=sigmaR, algorithmY=algorithm, PBFICnumY=PBFICnum)
+v=v.Bilateral(ych, sigmaSY=sigmaS, sigmaRY=sigmaR, algorithmY=algorithm, PBFICnumY=PBFICnum)
+YToUV(u,v,y)
+sisyuy2 ? converttoyuy2() : last
+interlace ? Weave() : last
 }
 
 
@@ -557,4 +634,212 @@ sispngc ? uv : YToUV (chroma ? uv.SelectEven() : u, chroma ? uv.SelectOdd() : v,
 
 """)
 
+}
+
+
+# AnimeMask3 v1.0
+# based on AnimeMask2
+Function AnimeMask3(clip c, float "hr", float "vr", string "_expr", int "mode")
+{
+    Assert(IsYUV(c) && IsPlanar(c), "AnimeMask3: clip must be in YUV planar format.")
+
+    hr = Default(hr, 1.2)
+    vr = Default(vr, hr)
+    mode = Default(mode, -1)
+
+    Assert(hr > 0.0 && vr > 0.0, "AnimeMask3: r must be positive value.")
+    Assert(mode == -1 || mode == 1, "AnimeMask3: mode must be either -1 or 1.")
+
+    input = sh_ConvertToY(c)
+
+    w = Width(input)
+    h = Height(input)
+
+    BicubicResize(input, Round(w / hr), Round(h / vr), 1.0 / 3.0, 1.0 / 3.0)
+    smooth = BicubicResize(w, h, 1, 0)
+    smoother = BicubicResize(w, h, 1.5, -0.25)
+
+    calc_expr = (Defined(_expr)) ? (mode == 1) ? ("x y - " + _expr) : ("y x - " + _expr) :
+    \ (mode == 1) ? ("x y -") : ("y x -")
+
+    return mt_lutxy(smooth, smoother, calc_expr, use_expr=1)
+}
+
+
+# AnimeMask4 v1.0
+# based on AnimeMask3
+Function AnimeMask4(clip c, bool "hm", bool "vm", string "_expr", int "mode")
+{
+    Assert(IsYUV(c) && IsPlanar(c), "AnimeMask4: clip must be in YUV planar format.")
+
+    hm = Default(hm, true)
+    vm = Default(vm, hm)
+    mode = Default(mode, -1)
+
+    Assert(!(!hm && !vm), "AnimeMask4: you cant have both hm and vm as false.")
+    Assert(mode == -1 || mode == 1, "AnimeMask3: mode must be either -1 or 1.")
+
+    input = sh_ConvertToY(c)
+
+    input
+    smooth = hm && !vm ? Blur(1,0) : !hm && vm ? Blur(0,1) : Blur(1)
+    smoother = hm && !vm ? Blur(1.58,0) : !hm && vm ? Blur(0,1.58) :Blur(1.58)
+
+    calc_expr = (Defined(_expr)) ? (mode == 1) ? ("x y - " + _expr) : ("y x - " + _expr) :
+    \ (mode == 1) ? ("x y -") : ("y x -")
+
+    return mt_lutxy(smooth, smoother, calc_expr, use_expr=1)
+}
+
+
+# real edge mask v1.1
+function SRFEdgeMask(clip clip, float "hr", float "vr", float "strength", int "maskfrom", string "cplace", bool "subup", bool "FastHBD")
+{
+cplace  = default (cplace, "MPEG2")
+hr = Default(hr, 2)
+vr = Default(vr, hr)
+strength = Default(strength, 55)
+maskfrom = Default(maskfrom, 1) # 0=luma only, 1=luma+chroma in Y, 2=chroma only in Y, 3=luma+chroma in YUV
+nochr = sh_isy(clip)
+maskfrom = nochr ? 0 : maskfrom
+FastHBD = Default(FastHBD, true)
+
+sisphbd  = AvsPlusVersionNumber > 2294
+sBitsPerComponent = sisphbd ? BitsPerComponent(clip) : 8
+dofastHBD = FastHBD && sBitsPerComponent != 8
+
+strexps = string(strength)+" *"
+mask = "AnimeMask3(hr,vr,strexps)"
+subup = default(subup, true ) #true = luma mask from luma and chroma, false = chroma mask from luma and chroma (for maskfrom=1 only, will do nothing with others)
+
+cshift = maskfrom != 1 ? nop() : (cplace == "MPEG1" && sh_is420(clip)) || sh_is444(clip) ? 0 : subup ? 0.25 : -0.5
+
+ClLBD=dofastHBD ? clip.Convertbits(8) : clip
+
+ULBD=nochr ? nop() : sh_ExtractU(ClLBD)
+VLBD=nochr ? nop() : sh_ExtractV(ClLBD)
+YLBD=nochr ? ClLBD : sh_ConvertToY(ClLBD)
+ 
+U_D = maskfrom == 0 ? nop() : ULBD.mt_lut("x range_half < range_half x - 2 * 0 ?", use_expr=2)
+ 
+U_U = maskfrom == 0 ? nop() : ULBD.mt_lut("x range_half > x range_half - 2 * 0 ?", use_expr=2)
+
+V_D = maskfrom == 0 ? nop() : VLBD.mt_lut("x range_half < range_half x - 2 * 0 ?", use_expr=2)
+ 
+V_U = maskfrom == 0 ? nop() : VLBD.mt_lut("x range_half > x range_half - 2 * 0 ?", use_expr=2)
+
+expandmode = hr==1 && vr !=1 ? "vertical"  : hr!=1 && vr ==1 ? "horizontal" : "both"
+blurh = hr==1 ? 0 : 1
+blurv = vr==1 ? 0 : 1
+
+Uo_mask=maskfrom == 0 ? nop() : mt_logic(eval("U_D."+mask).mt_expand(128,mode=expandmode).Blur(blurh,blurv),eval("U_U."+mask).mt_expand(128,mode=expandmode).Blur(blurh,blurv),"min")
+Vo_mask=maskfrom == 0 ? nop() : mt_logic(eval("V_D."+mask).mt_expand(128,mode=expandmode).Blur(blurh,blurv),eval("V_U."+mask).mt_expand(128,mode=expandmode).Blur(blurh,blurv),"min")
+
+Ui_D = maskfrom == 0 ? nop() : U_D.invert()
+Ui_U = maskfrom == 0 ? nop() : U_U.invert()
+Vi_D = maskfrom == 0 ? nop() : V_D.invert()
+Vi_U = maskfrom == 0 ? nop() : V_U.invert()
+
+Ui_mask=maskfrom == 0 ? nop() : mt_logic(eval("Ui_D."+mask).mt_expand(128,mode=expandmode).Blur(blurh,blurv),eval("Ui_U."+mask).mt_expand(128,mode=expandmode).Blur(blurh,blurv),"min")
+Vi_mask=maskfrom == 0 ? nop() : mt_logic(eval("Vi_D."+mask).mt_expand(128,mode=expandmode).Blur(blurh,blurv),eval("Vi_U."+mask).mt_expand(128,mode=expandmode).Blur(blurh,blurv),"min")
+
+U_mask=maskfrom == 0 ? nop() : mt_logic(Ui_mask.mt_expand(mode=expandmode),Uo_mask.mt_expand(mode=expandmode),"min")
+V_mask=maskfrom == 0 ? nop() : mt_logic(Vi_mask.mt_expand(mode=expandmode),Vo_mask.mt_expand(mode=expandmode),"min")
+UV_mask=maskfrom == 0 ? nop() : mt_logic(U_mask.mt_expand(128,mode=expandmode).Blur(blurh,blurv),V_mask.mt_expand(128,mode=expandmode).Blur(blurh,blurv),"min")
+
+Yo_mask=maskfrom == 2 ? nop() : eval("YLBD."+mask)
+Yi_mask=maskfrom == 2 ? nop() : eval("YLBD.invert()."+mask)
+Y_mask=maskfrom == 2 ? nop() : mt_logic(Yi_mask.mt_expand(mode=expandmode),Yo_mask.mt_expand(mode=expandmode),"min")
+
+maskfrom == 0 ? Y_mask : maskfrom == 2 ? UV_mask : maskfrom == 3 ? YToUV(UV_mask, UV_mask, Y_mask) : subup ? mt_logic(UV_mask.BilinearResize(Width(YLBD),Height(YLBD),src_left=cshift), Y_mask, "max") : mt_logic(UV_mask, Y_mask.BilinearResize(Width(ULBD),Height(VLBD),src_left=cshift), "max")
+dofastHBD ? Convertbits(sBitsPerComponent) : last
+}
+
+# SRFEdgeMask2 v1.1
+# similar to SRFEdgeMask
+function SRFEdgeMask2(clip clip, bool "hm", bool "vm", float "strength", int "maskfrom", string "cplace", bool "subup", bool "FastHBD")
+{
+hm = Default(hm, true)
+vm = Default(vm, hm)
+Assert(!(!hm && !vm), "SRFEdgeMask2: you cant have both hm and vm as false.")
+cplace  = default (cplace, "MPEG2")
+maskfrom = Default(maskfrom, 0) # 0=luma only, 1=luma+chroma in Y, 2=chroma only in Y, 3=luma+chroma in YUV
+strength = Default(strength, 64)
+nochr = sh_isy(clip)
+maskfrom = nochr ? 0 : maskfrom
+FastHBD = Default(FastHBD, false)
+
+sisphbd  = AvsPlusVersionNumber > 2294
+sBitsPerComponent = sisphbd ? BitsPerComponent(clip) : 8
+dofastHBD = FastHBD && sBitsPerComponent != 8
+
+strexps = string(strength)+" *"
+mask = "AnimeMask4(hm,vm,strexps)"
+subup = default(subup, true ) #true = luma mask from luma and chroma, false = chroma mask from luma and chroma (for maskfrom=1 only, will do nothing with others)
+
+cshift = maskfrom != 1 ? nop() : (cplace == "MPEG1" && sh_is420(clip)) || sh_is444(clip) ? 0 : subup ? 0.25 : -0.5
+
+ClLBD=dofastHBD ? clip.Convertbits(8) : clip
+
+ULBD=nochr ? nop() : sh_ExtractU(ClLBD)
+VLBD=nochr ? nop() : sh_ExtractV(ClLBD)
+YLBD=nochr ? ClLBD : sh_ConvertToY(ClLBD)
+ 
+U_D = maskfrom == 0 ? nop() : ULBD.mt_lut("x range_half < range_half x - 2 * 0 ?", use_expr=2)
+ 
+U_U = maskfrom == 0 ? nop() : ULBD.mt_lut("x range_half > x range_half - 2 * 0 ?", use_expr=2)
+
+V_D = maskfrom == 0 ? nop() : VLBD.mt_lut("x range_half < range_half x - 2 * 0 ?", use_expr=2)
+ 
+V_U = maskfrom == 0 ? nop() : VLBD.mt_lut("x range_half > x range_half - 2 * 0 ?", use_expr=2)
+
+expandmode = !hm && vm ? "vertical" : hm && !vm ? "horizontal" : "both"
+blurh = hm ? 1 : 0
+blurv = vm ? 1 : 0
+
+Uo_mask=maskfrom == 0 ? nop() : mt_logic(eval("U_D."+mask).Blur(blurh,blurv),eval("U_U."+mask).Blur(blurh,blurv),"min")
+Vo_mask=maskfrom == 0 ? nop() : mt_logic(eval("V_D."+mask).Blur(blurh,blurv),eval("V_U."+mask).Blur(blurh,blurv),"min")
+
+Ui_D = maskfrom == 0 ? nop() : U_D.invert()
+Ui_U = maskfrom == 0 ? nop() : U_U.invert()
+Vi_D = maskfrom == 0 ? nop() : V_D.invert()
+Vi_U = maskfrom == 0 ? nop() : V_U.invert()
+
+Ui_mask=maskfrom == 0 ? nop() : mt_logic(eval("Ui_D."+mask).Blur(blurh,blurv),eval("Ui_U."+mask).Blur(blurh,blurv),"min")
+Vi_mask=maskfrom == 0 ? nop() : mt_logic(eval("Vi_D."+mask).Blur(blurh,blurv),eval("Vi_U."+mask).Blur(blurh,blurv),"min")
+
+U_mask=maskfrom == 0 ? nop() : mt_logic(Ui_mask.mt_expand(mode=expandmode),Uo_mask.mt_expand(mode=expandmode),"min")
+V_mask=maskfrom == 0 ? nop() : mt_logic(Vi_mask.mt_expand(mode=expandmode),Vo_mask.mt_expand(mode=expandmode),"min")
+UV_mask=maskfrom == 0 ? nop() : mt_logic(U_mask.Blur(blurh,blurv),V_mask.Blur(blurh,blurv),"min")
+
+Yo_mask=maskfrom == 2 ? nop() : eval("YLBD."+mask)
+Yi_mask=maskfrom == 2 ? nop() : eval("YLBD.invert()."+mask)
+Y_mask=maskfrom == 2 ? nop() : mt_logic(Yi_mask.mt_expand(mode=expandmode),Yo_mask.mt_expand(mode=expandmode),"min")
+
+maskfrom == 0 ? Y_mask : maskfrom == 2 ? UV_mask : maskfrom == 3 ? YToUV(UV_mask, UV_mask, Y_mask) : subup ? mt_logic(UV_mask.BilinearResize(Width(YLBD),Height(YLBD),src_left=cshift), Y_mask, "max") : mt_logic(UV_mask, Y_mask.BilinearResize(Width(ULBD),Height(VLBD),src_left=cshift), "max")
+dofastHBD ? Convertbits(sBitsPerComponent) : last
+}
+
+
+# bleedingAnalogChromaFixer v1.0
+Function bleedingAnalogChromaFixer(clip c, int "HDepth", clip "mask")
+{
+    Assert(!sh_isy(c), "bleedingAnalogChromaFixer: not work with Greyscale video")
+    HDepth = default(HDepth, 16)
+    Lw=width(c)
+    Lh=height(c)
+y=sh_ConvertToY(c)
+u=sh_ExtractU(c)
+v=sh_ExtractV(c)
+    Cw=width(u)
+    Ch=height(v)
+swarpmask = default(mask, y.MiniDeen().SRFEdgeMask2(true, false,32).aWarpSharp2(depthv=0).Santiag().BilinearResize(Lw*4, Lh, 0.375).aBlur(type=3).MatchColorFormat(c)) #if you use external mask then it should be left aligned
+yx4=y.BilinearResize(Lw*4, Lh, 0.375)
+ux4=u.BilinearResize(Cw*4, Ch, 0.375)
+vx4=v.BilinearResize(Cw*4, Ch, 0.375)
+yuvx4=YToUV(ux4,vx4,yx4)
+yuvx4.aWarp(swarpmask, depth=HDepth, depthvc=0, chroma=6, cplace="MPEG2")
+u=sh_ExtractU().PointResize(Cw,Ch) #or z_PointResize(Cw,Ch, src_left=-1.5)
+v=sh_ExtractV().PointResize(Cw,Ch)
+YToUV(u,v,y)
 }

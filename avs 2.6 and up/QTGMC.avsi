@@ -1,7 +1,7 @@
 #-------------------------------------------------------------------#
 #                                                                   #
 #                     QTGMC 3.33 by Vit, 2012                       #
-#     QTGMC 3.393 2026 mod by A.SONY, based on v3.33d by Dogway     #
+#     QTGMC 3.396 2026 mod by A.SONY, based on v3.33d by Dogway     #
 #                                                                   #
 #   A high quality deinterlacer using motion-compensated temporal   #
 #  smoothing, with a range of features for quality and convenience  #
@@ -12,6 +12,17 @@
 # Full documentation is in the 'QTGMC' html file that may comes with this script, or even better see avisynth wiki
 #
 # --- LATEST CHANGES ---
+# v3.396s
+# - ShutterBlur=2/3 fix by Selur
+#
+# v3.395s (mod)
+# - Motion search clip is built from luma only when ChromaMotion=false (the search does not read chroma), faster with the same output.
+#   MSuper still gets a YUV clip (search clip luma + bob chroma, not read with chroma=false), so the hierarchical levels and vectors are unchanged.
+#
+# v3.394s add flossy83 changes
+# - added Tuning="Animation" option to prevent character outline artefacts on 2d animation content
+# - prevent discarding every alternate frame's properties when InputType=2/3
+#
 # v3.393s
 # - add PhosphorSoft bool
 #
@@ -337,12 +348,16 @@ function QTGMC( clip Input, string "Preset", int "TR0", int "TR1", int "TR2", in
 	Tuning = default( Tuning, "None" )
 	tNum = (Tuning == "None"  ) ? 0 : \
 	       (Tuning == "DV-SD" ) ? 1 : \
-	       (Tuning == "DV-HD" ) ? 2 : 3
-	Assert( tNum < 3, "'Tuning' choice is invalid" )
+	       (Tuning == "DV-HD" ) ? 2 : \	   
+	       (Tuning == "Animation" ) ? 3 : 4
+	Assert( tNum < 4, "'Tuning' choice is invalid" )
 
-	# Tunings only affect blocksize in this version
-	bs = Select( tNum,  16, 16, 32 )
+	# Tunings only affect things in this version
+	# Apply tuning to blocksize
+	bs = Select( tNum,  16, 16, 32, 16 )
 	bs2 = (bs >= 16) ? 32 : bs * 2
+	# Apply tuning to motion repair 
+	Rep0 = tNum == 3 ? 13 : Rep0
 
 	#                                                               Very                                                        Very      Super      Ultra
 	# Preset groups:                                     Placebo    Slow      Slower    Slow      Medium    Fast      Faster    Fast      Fast       Fast       Draft
@@ -558,6 +573,7 @@ function QTGMC( clip Input, string "Preset", int "TR0", int "TR1", int "TR2", in
 	         (InputType == 1) ? planarClip : \
 	                            planarClip.Blur( 0,1 )
 	bobbed = (InputType == 0) && UseEdiExt > 1 ? bobbed.Vinverse() : bobbed
+	bobbed = tNum == 3 && InputType == 1 ? bobbed.Blur( 0,1 ) : bobbed  # other InputTypes already gets blur()
 
 	# If required, get any existing global clips with a matching "GlobalNames" setting. Unmatched values get NOP (= 0)
 	srchClip  = QTGMC_GetUserGlobal( GlobalNames, "srchClip",  ReuseGlobals )
@@ -580,26 +596,32 @@ function QTGMC( clip Input, string "Preset", int "TR0", int "TR1", int "TR2", in
 	CMts = ChromaMotion ? 255 :  0
 	CMrg = ChromaMotion ? 12  : -1
 
+	# Without ChromaMotion the motion search reads luma only, so build the search clip from luma only (skips all chroma work of the search clip chain).
+	# Not used with a reused search clip, Y or RGB input, PhosphorSoft or TV_range+lsb
+	srchY = !ChromaMotion && !IsClip(srchClip) && !bobbed.sh_isy() && !bobbed.IsRGB() && !CRTSoft && !(TV_range && lsb)
+	sbob  = srchY ? bobbed.sh_ConvertToY() : bobbed
+
 	# The bobbed clip will shimmer due to being derived from alternating fields. Temporally smooth over the neighboring frames using a binomial kernel. Binomial
 	# kernels give equal weight to even and odd frames and hence average away the shimmer. The two kernels used are [1 2 1] and [1 4 6 4 1] for radius 1 and 2.
 	# These kernels are approximately Gaussian kernels, which work well as a prefilter before motion analysis (hence the original name for this script)
 	# Create linear weightings of neighbors first                                                             -2    -1     0    1     2
-	ts1 = (!IsClip(srchClip) && TR0 > 0 && !CRTSoft) ? bobbed.TemporalSoften( 1, 255,CMts, 28, 2 ) : NOP()  # 0.00  0.33  0.33  0.33  0.00
-	ts2 = (!IsClip(srchClip) && TR0 > 1 && !CRTSoft) ? bobbed.TemporalSoften( 2, 255,CMts, 28, 2 ) : NOP()  # 0.20  0.20  0.20  0.20  0.20
+	ts1 = (!IsClip(srchClip) && TR0 > 0 && !CRTSoft) ? sbob.TemporalSoften( 1, 255,CMts, 28, 2 ) : NOP()  # 0.00  0.33  0.33  0.33  0.00
+	ts2 = (!IsClip(srchClip) && TR0 > 1 && !CRTSoft) ? sbob.TemporalSoften( 2, 255,CMts, 28, 2 ) : NOP()  # 0.20  0.20  0.20  0.20  0.20
 	ts1 = (!IsClip(srchClip) && TR0 > 0 && CRTSoft) ? bobbed.Overlay( bobbed.reduceflicker(strength=1), mode="Lighten" ) : ts1
 
 	# Combine linear weightings to give binomial weightings - TR0=0: (1), TR0=1: (1:2:1), TR0=2: (1:4:6:4:1)
 	domtr02 = TR0 == -2 && !(InputType == 0 && UseEdiExt > 1)
 	domtr01 = TR0 == -1 && !(InputType == 0 && UseEdiExt > 1)
 	binomial0 = IsClip(srchClip) ? NOP() : \
-	  domtr02 && defined(EdiExt) ? isyuy2(EdiExt) ? EdiExt.nonyuy2clipin(true).Vinverse() : EdiExt.Vinverse() : TR0 == -2 ? bobbed : \
-	  domtr01 && defined(EdiExt) ? isyuy2(EdiExt) ? EdiExt.nonyuy2clipin(true) : EdiExt : TR0 == -1 ? bobbed : \
-	            (TR0 == 0)       ? bobbed : \
-	            (TR0 == 1)       ? CRTSoft ? ts1 : (ChromaMotion ? ts1.Merge( bobbed, 0.25 ) : ts1.MergeLuma( bobbed, 0.25 )) : \
-	                               CRTSoft ? ts1 : (ChromaMotion ? ts1.Merge( ts2, 0.357 ).Merge( bobbed, 0.125 ) : ts1.MergeLuma( ts2, 0.357 ).MergeLuma( bobbed, 0.125 ))
+	  domtr02 && defined(EdiExt) ? isyuy2(EdiExt) ? EdiExt.nonyuy2clipin(true).Vinverse() : EdiExt.Vinverse() : TR0 == -2 ? sbob : \
+	  domtr01 && defined(EdiExt) ? isyuy2(EdiExt) ? EdiExt.nonyuy2clipin(true) : EdiExt : TR0 == -1 ? sbob : \
+	            (TR0 == 0)       ? sbob : \
+	            (TR0 == 1)       ? CRTSoft ? ts1 : (ChromaMotion || srchY ? ts1.Merge( sbob, 0.25 ) : ts1.MergeLuma( sbob, 0.25 )) : \
+	                               CRTSoft ? ts1 : (ChromaMotion || srchY ? ts1.Merge( ts2, 0.357 ).Merge( sbob, 0.125 ) : ts1.MergeLuma( ts2, 0.357 ).MergeLuma( sbob, 0.125 ))
+	binomial0 = srchY && IsClip(binomial0) && !binomial0.sh_isy() ? binomial0.sh_ConvertToY() : binomial0 # EdiExt is YUV
 
 	# Remove areas of difference between temporal blurred motion search clip and bob that are not due to bob-shimmer - removes general motion blur
-	repair0 = (IsClip(srchClip) || Rep0 == 0) ? binomial0 : binomial0.QTGMC_KeepOnlyBobShimmerFixes( bobbed, Rep0, (RepChroma && ChromaMotion), xflateMaTo )
+	repair0 = (IsClip(srchClip) || Rep0 == 0) ? binomial0 : binomial0.QTGMC_KeepOnlyBobShimmerFixes( sbob, Rep0, (RepChroma && ChromaMotion), xflateMaTo )
 
 	# Blur image and soften edges to assist in motion matching of edge blocks. Blocks are matched by SAD (sum of absolute differences between blocks), but even
 	# a slight change in an edge from frame to frame will give a high SAD due to the higher contrast of edges
@@ -607,8 +629,8 @@ function QTGMC( clip Input, string "Preset", int "TR0", int "TR1", int "TR2", in
 	              (SrchClipPP == 1) ? repair0.BilinearResize( w/2, h/2 ).RemoveGrain( 12,CMrg).BilinearResize( w, h ) : \
 	                                  repair0.RemoveGrain( 12,CMrg).GaussResize( w,h, 0,0, w+epsilon,h+epsilon, p=2 )
 
-	spatialBlur = (IsClip(spatialBlur) && SrchClipPP > 1) ? (ChromaMotion ? spatialBlur.Merge( repair0, 0.1 ) : spatialBlur.MergeLuma( repair0, 0.1 )) : spatialBlur
-	tweaked     = (!IsClip(srchClip) && SrchClipPP > 1) ? mt_lutxy( repair0, bobbed, "x 3 scalef + y < x 3 scalef + x 3 scalef - y > x 3 scalef - y ? ?", use_expr=2, U=CMmt,V=CMmt ) : NOP()
+	spatialBlur = (IsClip(spatialBlur) && SrchClipPP > 1) ? (ChromaMotion || srchY ? spatialBlur.Merge( repair0, 0.1 ) : spatialBlur.MergeLuma( repair0, 0.1 )) : spatialBlur
+	tweaked     = (!IsClip(srchClip) && SrchClipPP > 1) ? mt_lutxy( repair0, sbob, "x 3 scalef + y < x 3 scalef + x 3 scalef - y > x 3 scalef - y ? ?", use_expr=2, U=CMmt,V=CMmt ) : NOP()
 	srchcheck   = IsClip(srchClip)
 	srchClip    = srchcheck         ? srchClip : \
 	              (SrchClipPP == 0) ? repair0 : \
@@ -616,6 +638,10 @@ function QTGMC( clip Input, string "Preset", int "TR0", int "TR1", int "TR2", in
 	                                  spatialBlur.mt_lutxy( tweaked, "x 7 scalef + y < x 2 scalef + x 7 scalef - y > x 2 scalef - x 51 * y 49 * + 100 / ? ?", use_expr=2, U=CMmt,V=CMmt )
 	srchClip    = tv_range && !srchcheck ? srchClip.Dither_Luma_Rebuild(S0=Str,c=Amp,slice=false,lsb=lsb,uv=CMmt) : srchClip
 	srchClip    = sbpc > 8 && FastMA ? srchClip.ConvertBits(8,dither=1) : srchClip
+	# Luma-only search clip back to the input format (luma = search clip, chroma = bob, not read by MSuper/MAnalyse with chroma=false):
+	# MSuper of a Y clip builds other hierarchical levels than of YUV (vectors would change), MMask and the exported global need the YUV format
+	srchFmt     = srchY ? (sbpc > 8 && FastMA ? bobbed.ConvertBits(8,dither=1) : bobbed) : NOP()
+	srchClip    = srchY ? sh_CombineLC( srchClip, srchFmt ) : srchClip
 	# Calculate forward and backward motion vectors from motion search clip
 	
 	#if MEus=true - create SubPel_x upsized clip for process with pel=1, if false - pass standard srchClip
@@ -624,6 +650,10 @@ function QTGMC( clip Input, string "Preset", int "TR0", int "TR1", int "TR2", in
 
 	srchSuper_us = IsClip(srchSuper_us) ? srchSuper_us : \
 	            (maxTR > 0) ? defined(bomt) ? srchClip_us.MSuper( pel=(MEus) ? 1 : SubPel, sharp=SubPelInterp, hpad=hpad*SubPel_us, vpad=vpad*SubPel_us, chroma=ChromaMotion, mt=bomt ) : srchClip_us.MSuper( pel=(MEus) ? 1 : SubPel, sharp=SubPelInterp, hpad=hpad*SubPel_us, vpad=vpad*SubPel_us, chroma=ChromaMotion ) : NOP()
+
+	srchSuper = IsClip(srchSuper) ? srchSuper : (ShutterBlur < 2) ? NOP() : !(MEus && SubPel != 1) ? srchSuper_us : \
+            	    defined(bomt) ? srchClip.MSuper( pel=SubPel, sharp=SubPelInterp, hpad=hpad, vpad=vpad, chroma=ChromaMotion, mt=bomt ) \
+                          	  : srchClip.MSuper( pel=SubPel, sharp=SubPelInterp, hpad=hpad, vpad=vpad, chroma=ChromaMotion )
 
 	MAnalyseString = "blksize=BlockSize*SubPel_us, overlap=Overlap*SubPel_us, search=Search, searchparam=SearchParam, \
 	                                            pelsearch=PelSearch, truemotion=TrueMotion, lambda=Lambda, lsad=LSAD, pnew=PNew, plevel=PLevel, \
@@ -751,21 +781,21 @@ function QTGMC( clip Input, string "Preset", int "TR0", int "TR1", int "TR2", in
 	fVec6 = (MEus && maxTR > 5) ? MScaleVect(fVec6, scale=SubPel, mode=1, adjustSubPel=true) : fVec6
 
 	# Expose search clip, motion search super clip and motion vectors to calling script through globals
-	QTGMC_SetUserGlobal( GlobalNames, "srchClip",  srchClip,  ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "srchSuper", srchSuper, ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "srchSuper_us", srchSuper, ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "bVec1",     bVec1,     ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "fVec1",     fVec1,     ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "bVec2",     bVec2,     ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "fVec2",     fVec2,     ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "bVec3",     bVec3,     ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "fVec3",     fVec3,     ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "bVec4",     bVec4,     ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "fVec4",     fVec4,     ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "bVec5",     bVec5,     ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "fVec5",     fVec5,     ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "bVec6",     bVec6,     ReplaceGlobals )
-	QTGMC_SetUserGlobal( GlobalNames, "fVec6",     fVec6,     ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "srchClip",     srchClip,     ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "srchSuper",    srchSuper,    ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "srchSuper_us", srchSuper_us, ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "bVec1",        bVec1,        ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "fVec1",        fVec1,        ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "bVec2",        bVec2,        ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "fVec2",        fVec2,        ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "bVec3",        bVec3,        ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "fVec3",        fVec3,        ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "bVec4",        bVec4,        ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "fVec4",        fVec4,        ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "bVec5",        bVec5,        ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "fVec5",        fVec5,        ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "bVec6",        bVec6,        ReplaceGlobals )
+	QTGMC_SetUserGlobal( GlobalNames, "fVec6",        fVec6,        ReplaceGlobals )
 
 
 	#---------------------------------------
@@ -843,6 +873,7 @@ function QTGMC( clip Input, string "Preset", int "TR0", int "TR1", int "TR2", in
 	# Create interpolated image as starting point for output
 	edi1 = defined(EdiExt) ? EdiExt.PointResize( w,h, 0,(EdiExt.Height()-h)/2, -0,h+epsilon ) : \
 	                         QTGMC_Interpolate( ediInput, InputType, EdiMode, NNSize, NNeurons, EdiQual, EdiMaxD, EdiThreads, pscrn, bobbed, ChromaEdi )
+	edi1 = AvsPlusVersionNumber >= 3276 && (!defined(EdiExt) && (InputType == 2 || InputType == 3)) ? propCopy(edi1, innerClip, merge=false) : edi1
 
 	# >>>> Switch to planar YUY2 during next step - remains planar until very end of script except blurring for back blending & SVThin
 
