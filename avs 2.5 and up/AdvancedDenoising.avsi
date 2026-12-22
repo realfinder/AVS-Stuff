@@ -1,4 +1,4 @@
-# Advanced Denoising v1.920
+# Advanced Denoising v1.921
 # Collections of Functions
 
 ### Functions list:-
@@ -18,6 +18,9 @@
 # LUTComb
 # sGConvolution
 # AnimeMask3
+# AnimeMask4
+# SRFEdgeMask
+# SRFEdgeMask2
 
 ####################################################
 
@@ -633,7 +636,7 @@ sispngc ? uv : YToUV (chroma ? uv.SelectEven() : u, chroma ? uv.SelectOdd() : v,
 }
 
 
-# AnimeMask3 1.0
+# AnimeMask3 v1.0
 # based on AnimeMask2
 Function AnimeMask3(clip c, float "hr", float "vr", string "_expr", int "mode")
 {
@@ -659,4 +662,157 @@ Function AnimeMask3(clip c, float "hr", float "vr", string "_expr", int "mode")
     \ (mode == 1) ? ("x y -") : ("y x -")
 
     return mt_lutxy(smooth, smoother, calc_expr, use_expr=1)
+}
+
+
+# AnimeMask4 v1.0
+# based on AnimeMask3
+Function AnimeMask4(clip c, bool "hm", bool "vm", string "_expr", int "mode")
+{
+    Assert(IsYUV(c) && IsPlanar(c), "AnimeMask4: clip must be in YUV planar format.")
+
+    hm = Default(hm, true)
+    vm = Default(vm, hm)
+    mode = Default(mode, -1)
+
+    Assert(!(!hm && !vm), "AnimeMask4: you cant have both hm and vm as false.")
+    Assert(mode == -1 || mode == 1, "AnimeMask3: mode must be either -1 or 1.")
+
+    input = sh_ConvertToY(c)
+
+    input
+    smooth = hm && !vm ? Blur(1,0) : !hm && vm ? Blur(0,1) : Blur(1)
+    smoother = hm && !vm ? Blur(1.58,0) : !hm && vm ? Blur(0,1.58) :Blur(1.58)
+
+    calc_expr = (Defined(_expr)) ? (mode == 1) ? ("x y - " + _expr) : ("y x - " + _expr) :
+    \ (mode == 1) ? ("x y -") : ("y x -")
+
+    return mt_lutxy(smooth, smoother, calc_expr, use_expr=1)
+}
+
+
+# real edge mask v1.0
+function SRFEdgeMask(clip clip, float "hr", float "vr", float "strength", int "maskfrom", string "cplace", bool "subup", bool "FastHBD")
+{
+cplace  = default (cplace, "MPEG2")
+hr = Default(hr, 2)
+vr = Default(vr, hr)
+strength = Default(strength, 55)
+maskfrom = Default(maskfrom, 1) # 0=luma only, 1=luma+chroma in Y, 2=chroma only in Y, 3=luma+chroma in YUV
+maskfrom = sh_isy(clip) ? 0 : maskfrom
+FastHBD = Default(FastHBD, true)
+
+sisphbd  = AvsPlusVersionNumber > 2294
+sBitsPerComponent = sisphbd ? BitsPerComponent(clip) : 8
+dofastHBD = FastHBD && sBitsPerComponent != 8
+
+strexps = string(strength)+" *"
+mask = "AnimeMask3(hr,vr,strexps)"
+subup = default(subup, true ) #true = luma mask from luma and chroma, false = chroma mask from luma and chroma (for maskfrom=1 only, will do nothing with others)
+
+cshift = maskfrom != 1 ? nop() : (cplace == "MPEG1" && sh_is420(clip)) || sh_is444(clip) ? 0 : subup ? 0.25 : -0.5
+
+ClLBD=dofastHBD ? clip.Convertbits(8) : clip
+
+ULBD=sh_ExtractU(ClLBD)
+VLBD=sh_ExtractV(ClLBD)
+YLBD=sh_ConvertToY(ClLBD)
+ 
+U_D = maskfrom == 0 ? nop() : ULBD.mt_lut("x range_half < range_half x - 2 * 0 ?", use_expr=2)
+ 
+U_U = maskfrom == 0 ? nop() : ULBD.mt_lut("x range_half > x range_half - 2 * 0 ?", use_expr=2)
+
+V_D = maskfrom == 0 ? nop() : VLBD.mt_lut("x range_half < range_half x - 2 * 0 ?", use_expr=2)
+ 
+V_U = maskfrom == 0 ? nop() : VLBD.mt_lut("x range_half > x range_half - 2 * 0 ?", use_expr=2)
+
+expandmode = hr==1 && vr !=1 ? "vertical"  : hr!=1 && vr ==1 ? "horizontal" : "both"
+blurh = hr==1 ? 0 : 1
+blurv = vr==1 ? 0 : 1
+
+Uo_mask=maskfrom == 0 ? nop() : mt_logic(eval("U_D."+mask).mt_expand(128,mode=expandmode).Blur(blurh,blurv),eval("U_U."+mask).mt_expand(128,mode=expandmode).Blur(blurh,blurv),"min")
+Vo_mask=maskfrom == 0 ? nop() : mt_logic(eval("V_D."+mask).mt_expand(128,mode=expandmode).Blur(blurh,blurv),eval("V_U."+mask).mt_expand(128,mode=expandmode).Blur(blurh,blurv),"min")
+
+Ui_D = maskfrom == 0 ? nop() : U_D.invert()
+Ui_U = maskfrom == 0 ? nop() : U_U.invert()
+Vi_D = maskfrom == 0 ? nop() : V_D.invert()
+Vi_U = maskfrom == 0 ? nop() : V_U.invert()
+
+Ui_mask=maskfrom == 0 ? nop() : mt_logic(eval("Ui_D."+mask).mt_expand(128,mode=expandmode).Blur(blurh,blurv),eval("Ui_U."+mask).mt_expand(128,mode=expandmode).Blur(blurh,blurv),"min")
+Vi_mask=maskfrom == 0 ? nop() : mt_logic(eval("Vi_D."+mask).mt_expand(128,mode=expandmode).Blur(blurh,blurv),eval("Vi_U."+mask).mt_expand(128,mode=expandmode).Blur(blurh,blurv),"min")
+
+U_mask=maskfrom == 0 ? nop() : mt_logic(Ui_mask.mt_expand(mode=expandmode),Uo_mask.mt_expand(mode=expandmode),"min")
+V_mask=maskfrom == 0 ? nop() : mt_logic(Vi_mask.mt_expand(mode=expandmode),Vo_mask.mt_expand(mode=expandmode),"min")
+UV_mask=maskfrom == 0 ? nop() : mt_logic(U_mask.mt_expand(128,mode=expandmode).Blur(blurh,blurv),V_mask.mt_expand(128,mode=expandmode).Blur(blurh,blurv),"min")
+
+Yo_mask=maskfrom == 2 ? nop() : eval("YLBD."+mask)
+Yi_mask=maskfrom == 2 ? nop() : eval("YLBD.invert()."+mask)
+Y_mask=maskfrom == 2 ? nop() : mt_logic(Yi_mask.mt_expand(mode=expandmode),Yo_mask.mt_expand(mode=expandmode),"min")
+
+maskfrom == 0 ? Y_mask : maskfrom == 2 ? UV_mask : maskfrom == 3 ? YToUV(UV_mask, UV_mask, Y_mask) : subup ? mt_logic(UV_mask.BilinearResize(Width(YLBD),Height(YLBD),src_left=cshift), Y_mask, "max") : mt_logic(UV_mask, Y_mask.BilinearResize(Width(ULBD),Height(VLBD),src_left=cshift), "max")
+dofastHBD ? Convertbits(sBitsPerComponent) : last
+}
+
+# SRFEdgeMask2 v1.0
+# similar to SRFEdgeMask
+function SRFEdgeMask2(clip clip, bool "hm", bool "vm", float "strength", int "maskfrom", string "cplace", bool "subup", bool "FastHBD")
+{
+hm = Default(hm, true)
+vm = Default(vm, hm)
+Assert(!(!hm && !vm), "SRFEdgeMask2: you cant have both hm and vm as false.")
+cplace  = default (cplace, "MPEG2")
+maskfrom = Default(maskfrom, 0) # 0=luma only, 1=luma+chroma in Y, 2=chroma only in Y, 3=luma+chroma in YUV
+strength = Default(strength, 64)
+maskfrom = sh_isy(clip) ? 0 : maskfrom
+FastHBD = Default(FastHBD, false)
+
+sisphbd  = AvsPlusVersionNumber > 2294
+sBitsPerComponent = sisphbd ? BitsPerComponent(clip) : 8
+dofastHBD = FastHBD && sBitsPerComponent != 8
+
+strexps = string(strength)+" *"
+mask = "AnimeMask4(hm,vm,strexps)"
+subup = default(subup, true ) #true = luma mask from luma and chroma, false = chroma mask from luma and chroma (for maskfrom=1 only, will do nothing with others)
+
+cshift = maskfrom != 1 ? nop() : (cplace == "MPEG1" && sh_is420(clip)) || sh_is444(clip) ? 0 : subup ? 0.25 : -0.5
+
+ClLBD=dofastHBD ? clip.Convertbits(8) : clip
+
+ULBD=sh_ExtractU(ClLBD)
+VLBD=sh_ExtractV(ClLBD)
+YLBD=sh_ConvertToY(ClLBD)
+ 
+U_D = maskfrom == 0 ? nop() : ULBD.mt_lut("x range_half < range_half x - 2 * 0 ?", use_expr=2)
+ 
+U_U = maskfrom == 0 ? nop() : ULBD.mt_lut("x range_half > x range_half - 2 * 0 ?", use_expr=2)
+
+V_D = maskfrom == 0 ? nop() : VLBD.mt_lut("x range_half < range_half x - 2 * 0 ?", use_expr=2)
+ 
+V_U = maskfrom == 0 ? nop() : VLBD.mt_lut("x range_half > x range_half - 2 * 0 ?", use_expr=2)
+
+expandmode = !hm && vm ? "vertical" : hm && !vm ? "horizontal" : "both"
+blurh = hm ? 1 : 0
+blurv = vm ? 1 : 0
+
+Uo_mask=maskfrom == 0 ? nop() : mt_logic(eval("U_D."+mask).Blur(blurh,blurv),eval("U_U."+mask).Blur(blurh,blurv),"min")
+Vo_mask=maskfrom == 0 ? nop() : mt_logic(eval("V_D."+mask).Blur(blurh,blurv),eval("V_U."+mask).Blur(blurh,blurv),"min")
+
+Ui_D = maskfrom == 0 ? nop() : U_D.invert()
+Ui_U = maskfrom == 0 ? nop() : U_U.invert()
+Vi_D = maskfrom == 0 ? nop() : V_D.invert()
+Vi_U = maskfrom == 0 ? nop() : V_U.invert()
+
+Ui_mask=maskfrom == 0 ? nop() : mt_logic(eval("Ui_D."+mask).Blur(blurh,blurv),eval("Ui_U."+mask).Blur(blurh,blurv),"min")
+Vi_mask=maskfrom == 0 ? nop() : mt_logic(eval("Vi_D."+mask).Blur(blurh,blurv),eval("Vi_U."+mask).Blur(blurh,blurv),"min")
+
+U_mask=maskfrom == 0 ? nop() : mt_logic(Ui_mask.mt_expand(mode=expandmode),Uo_mask.mt_expand(mode=expandmode),"min")
+V_mask=maskfrom == 0 ? nop() : mt_logic(Vi_mask.mt_expand(mode=expandmode),Vo_mask.mt_expand(mode=expandmode),"min")
+UV_mask=maskfrom == 0 ? nop() : mt_logic(U_mask.Blur(blurh,blurv),V_mask.Blur(blurh,blurv),"min")
+
+Yo_mask=maskfrom == 2 ? nop() : eval("YLBD."+mask)
+Yi_mask=maskfrom == 2 ? nop() : eval("YLBD.invert()."+mask)
+Y_mask=maskfrom == 2 ? nop() : mt_logic(Yi_mask.mt_expand(mode=expandmode),Yo_mask.mt_expand(mode=expandmode),"min")
+
+maskfrom == 0 ? Y_mask : maskfrom == 2 ? UV_mask : maskfrom == 3 ? YToUV(UV_mask, UV_mask, Y_mask) : subup ? mt_logic(UV_mask.BilinearResize(Width(YLBD),Height(YLBD),src_left=cshift), Y_mask, "max") : mt_logic(UV_mask, Y_mask.BilinearResize(Width(ULBD),Height(VLBD),src_left=cshift), "max")
+dofastHBD ? Convertbits(sBitsPerComponent) : last
 }
